@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { EmptyState, formatNumber, Icon, PageTitle, Panel, Stat } from './ui.jsx';
 import './styles.css';
 
 const pages = { dashboard: 'Dashboard', products: 'Products', warehouses: 'Warehouses', movements: 'Stock Movements' };
+const pageIcons = { dashboard: 'dashboard', products: 'box', warehouses: 'warehouse', movements: 'movement' };
 const stockKey = (row) => `${row.product_id}/${row.warehouse_id}`;
+const movementDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 async function api(path, method = 'GET', body) {
   const response = await fetch(`/api/${path}`, {
@@ -42,8 +45,8 @@ function useData(load, poll = 0) {
 }
 
 function Feedback({ error, retry, loading }) {
-  if (error) return <p className="error" role="alert">{error} {retry && <button className="secondary" onClick={retry}>Retry</button>}</p>;
-  return loading ? <p role="status">Loading…</p> : null;
+  if (error) return <div className="feedback error" role="alert"><Icon name="alert" /><span>{error}</span>{retry && <button className="secondary compact" onClick={retry}>Retry</button>}</div>;
+  return loading ? <p className="feedback loading" role="status">Loading…</p> : null;
 }
 
 function Table({ headings, children }) {
@@ -51,13 +54,18 @@ function Table({ headings, children }) {
 }
 
 function MovementTable({ rows }) {
-  if (!rows.length) return <p className="muted">No movements recorded yet.</p>;
+  if (!rows.length) return <EmptyState icon="movement" title="No movements yet">Recorded stock movements will appear here.</EmptyState>;
   return <Table headings={['Product', 'Warehouse', 'Movement', 'Quantity', 'Balance after', 'Recorded']}>
-    {rows.map((row) => <tr key={row.id}>
-      <td>{row.product_name} <small>{row.sku}</small></td><td>{row.warehouse_name}</td>
-      <td>{row.direction === 'in' ? 'Stock in' : 'Stock out'}</td><td>{row.quantity}</td>
-      <td>{row.balance_after}</td><td>{new Date(row.created_at).toLocaleString()}</td>
-    </tr>)}
+    {rows.map((row) => {
+      const inbound = row.direction === 'in';
+      return <tr key={row.id}>
+        <td><strong>{row.product_name}</strong><small>{row.sku}</small></td><td>{row.warehouse_name}</td>
+        <td><span className={`badge ${inbound ? 'positive' : 'neutral'}`}><Icon name={inbound ? 'down' : 'up'} size={13} />{inbound ? 'Stock in' : 'Stock out'}</span></td>
+        <td className={`number ${inbound ? 'inbound' : ''}`}>{inbound ? '+' : '−'}{formatNumber(row.quantity)}</td>
+        <td className="number">{formatNumber(row.balance_after)}</td>
+        <td className="date-cell"><time dateTime={row.created_at}>{movementDate.format(new Date(row.created_at))}</time></td>
+      </tr>;
+    })}
   </Table>;
 }
 
@@ -81,25 +89,57 @@ function ThresholdEditor({ row, saved }) {
     <input name="limit" type="number" min="0" max="2147483647" required defaultValue={row.reorder_level} aria-label={`Low-stock limit for ${row.product_name} at ${row.warehouse_name}`} />
     <button disabled={busy}>Save</button><button className="secondary" type="button" disabled={busy} onClick={() => { setEditing(false); setError(''); }}>Cancel</button>
     <Feedback error={error} />
-  </form> : <div className="inline">{row.reorder_level} <button className="secondary" onClick={() => setEditing(true)} aria-label={`Edit low-stock limit for ${row.product_name} at ${row.warehouse_name}`}>Edit</button></div>;
+  </form> : <div className="inline"><span className="number">{formatNumber(row.reorder_level)}</span> <button className="secondary icon-button" onClick={() => setEditing(true)} aria-label={`Edit low-stock limit for ${row.product_name} at ${row.warehouse_name}`} title="Edit low-stock limit"><Icon name="edit" size={15} /></button></div>;
+}
+
+function StockChart({ stock, alertKeys }) {
+  const rows = [...stock.filter((row) => alertKeys.has(stockKey(row))),
+    ...stock.filter((row) => !alertKeys.has(stockKey(row)))].slice(0, 5);
+  const scale = Math.max(1, ...rows.flatMap((row) => [row.quantity, row.reorder_level]));
+  return <Panel title="Stock vs. low-stock limit" description={stock.length > 5 ? 'Showing 5 stock records, with low-stock items first.' : 'Current units compared with the limit for each item.'}
+    action={<span className="icon-tile chart-icon"><Icon name="chart" /></span>}>
+    <ul className="chart">
+      {rows.map((row) => <li key={stockKey(row)}>
+        <div className="chart-label"><span><strong>{row.product_name}</strong><small>{row.warehouse_name}</small></span>
+          <span className="chart-value"><strong>{formatNumber(row.quantity)}</strong><small>Limit {formatNumber(row.reorder_level)}</small></span></div>
+        <div className="chart-track" aria-hidden="true">
+          <div className={`chart-fill ${alertKeys.has(stockKey(row)) ? 'is-low' : ''}`} style={{ width: `${row.quantity / scale * 100}%` }} />
+          <span className="chart-marker" style={{ left: `${row.reorder_level / scale * 100}%` }} />
+        </div>
+      </li>)}
+    </ul>
+    <div className="chart-legend"><span><i /> In stock</span><span><i /> At or below limit</span><span><i /> Low-stock limit</span></div>
+  </Panel>;
 }
 
 function Dashboard() {
   const load = useCallback(() => api('dashboard'), []);
   const { data, error, reload } = useData(load, 5000);
   const alertKeys = new Set(data?.alerts.map(stockKey));
-  return <><header className="page-title"><h1>Dashboard</h1><p>Stock balances and alerts refresh every five seconds.</p></header>
+  return <>
+    <PageTitle title="Dashboard" description="See what’s in stock and what needs restocking.">
+      <a className="button" href="#movements"><Icon name="plus" /> Record movement</a>
+    </PageTitle>
     <Feedback error={error} retry={reload} loading={!data} />
     {data && <>
-      <div className="summary"><div className="panel"><strong>{data.stock.length}</strong><span>Stock records</span></div><div className="panel"><strong>{data.alerts.length}</strong><span>Low-stock alerts</span></div></div>
-      <section className="panel"><h2>Stock by warehouse</h2>
+      <div className="summary">
+        <Stat icon="box" label="Stock records" value={data.stock.length} note="Product–warehouse pairs" />
+        <Stat icon="warehouse" label="Warehouses tracked" value={new Set(data.stock.map((row) => row.warehouse_id)).size} note="Locations with a stock record" />
+        <Stat icon="alert" label="Low-stock alerts" value={data.alerts.length} note="At or below their limit" tone={data.alerts.length ? 'stat-warning' : ''} />
+      </div>
+      {data.stock.length > 0 && <StockChart stock={data.stock} alertKeys={alertKeys} />}
+      <Panel title="Stock by warehouse" description="Current balances and reorder limits by location."
+        action={<span className={`sync ${error ? 'sync-stale' : ''}`}><i />{error ? 'Showing last loaded data' : 'Refreshes every 5s'}</span>} className="table-panel">
         {data.stock.length ? <Table headings={['Product', 'Warehouse', 'In stock', 'Low-stock limit', 'Status']}>
-          {data.stock.map((row) => <tr key={stockKey(row)}><td>{row.product_name} <small>{row.sku}</small></td>
-            <td>{row.warehouse_name}</td><td>{row.quantity}</td><td><ThresholdEditor row={row} saved={reload} /></td>
-            <td>{alertKeys.has(stockKey(row)) ? <span className="badge warning">Low stock</span> : <span className="badge">In stock</span>}</td></tr>)}
-        </Table> : <p className="muted">No stock yet. <a href="#movements">Record a stock-in movement</a> to get started.</p>}
-      </section>
-      <section className="panel"><h2>Recent movements</h2><MovementTable rows={data.recent_movements} /></section>
+          {data.stock.map((row) => <tr key={stockKey(row)}><td><strong>{row.product_name}</strong><small>{row.sku}</small></td>
+            <td>{row.warehouse_name}</td><td className="number">{formatNumber(row.quantity)}</td><td><ThresholdEditor row={row} saved={reload} /></td>
+            <td>{alertKeys.has(stockKey(row)) ? <span className="badge warning"><Icon name="alert" size={14} />Low stock</span> : <span className="badge positive"><Icon name="check" size={14} />In stock</span>}</td></tr>)}
+        </Table> : <EmptyState title="No stock records yet"><a href="#movements">Record a stock-in movement</a> to get started.</EmptyState>}
+      </Panel>
+      <Panel title="Recent movements" description="The five most recently recorded stock movements."
+        action={<a className="text-action" href="#movements">View history <Icon name="arrow" size={16} /></a>} className="table-panel">
+        <MovementTable rows={data.recent_movements} />
+      </Panel>
     </>}
   </>;
 }
@@ -124,21 +164,22 @@ function Catalog({ path, title, singular, hasSku = false }) {
     } catch (err) { setFormError(err.message); }
     finally { setBusy(false); }
   }
-  return <><header className="page-title"><h1>{title}</h1><p>Add or edit the {path} used for stock movements.</p></header>
-    <section className="panel"><h2>{editing ? `Edit ${singular}` : `Add ${singular}`}</h2>
+  return <><PageTitle title={title} description={hasSku ? 'Manage the products you track in inventory.' : 'Manage the locations where you store stock.'} />
+    <Panel title={editing ? `Edit ${singular}` : `Add ${singular}`}
+      description={hasSku ? 'Give each product a name and a unique SKU.' : 'Give each warehouse a unique name.'}>
       <form key={formKey} className="fields" onSubmit={submit}>
-        <label>Name<input name="name" required maxLength="120" defaultValue={editing?.name} /></label>
-        {hasSku && <label>SKU<input name="sku" required maxLength="120" defaultValue={editing?.sku} /></label>}
-        <button disabled={busy}>{busy ? 'Saving…' : editing ? 'Save changes' : `Add ${singular}`}</button>
+        <label>Name<input name="name" required maxLength="120" placeholder={hasSku ? 'e.g. USB-C Cable' : 'e.g. North Depot'} defaultValue={editing?.name} /></label>
+        {hasSku && <label>SKU<input name="sku" required maxLength="120" placeholder="e.g. USB-C-01" defaultValue={editing?.sku} /></label>}
+        <button disabled={busy}><Icon name={editing ? 'check' : 'plus'} size={16} />{busy ? 'Saving…' : editing ? 'Save changes' : `Add ${singular}`}</button>
         {editing && <button className="secondary" disabled={busy} type="button" onClick={() => select(null)}>Cancel</button>}
       </form><Feedback error={formError} />
-    </section>
-    <section className="panel"><h2>All {path}</h2>
+    </Panel>
+    <Panel title={`All ${path}`} action={data && <span className="count-pill">{formatNumber(data.length)} total</span>} className="table-panel">
       <Feedback error={error} retry={reload} loading={!data} />
       {data && (data.length ? <Table headings={hasSku ? ['Name', 'SKU', 'Actions'] : ['Name', 'Actions']}>
-        {data.map((row) => <tr key={row.id}><td>{row.name}</td>{hasSku && <td>{row.sku}</td>}<td><button className="secondary" disabled={busy} onClick={() => select(row)} aria-label={`Edit ${row.name}`}>Edit</button></td></tr>)}
-      </Table> : <p className="muted">No {path} yet.</p>)}
-    </section>
+        {data.map((row) => <tr key={row.id}><td><strong>{row.name}</strong></td>{hasSku && <td><span className="sku">{row.sku}</span></td>}<td><button className="secondary compact" disabled={busy} onClick={() => select(row)} aria-label={`Edit ${row.name}`}><Icon name="edit" size={14} />Edit</button></td></tr>)}
+      </Table> : <EmptyState icon={hasSku ? 'box' : 'warehouse'} title={`No ${path} yet`}>Use the form above to add your first {singular}.</EmptyState>)}
+    </Panel>
   </>;
 }
 
@@ -164,19 +205,19 @@ function Movements() {
     } catch (err) { setFormError(err.message); }
     finally { setBusy(false); }
   }
-  return <><header className="page-title"><h1>Stock Movements</h1><p>Record stock coming in or going out of a warehouse.</p></header>
+  return <><PageTitle title="Stock Movements" description="Record stock coming in or going out and review the movement history." />
     <Feedback error={error} retry={reload} loading={!data} />
-    {data && <><section className="panel"><h2>Record movement</h2>
+    {data && <><Panel title="Record movement" description="Choose a product and location, then enter how many units moved.">
       {products.length && warehouses.length ? <form className="fields" onSubmit={submit}>
         <div className="field"><label htmlFor="movement-product">Product</label><select id="movement-product" name="product_id" defaultValue="" required><option value="" disabled>Select product</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.sku})</option>)}</select></div>
         <div className="field"><label htmlFor="movement-warehouse">Warehouse</label><select id="movement-warehouse" name="warehouse_id" defaultValue="" required><option value="" disabled>Select warehouse</option>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
         <div className="field"><label htmlFor="movement-direction">Movement</label><select id="movement-direction" name="direction"><option value="in">Stock in</option><option value="out">Stock out</option></select></div>
-        <label>Quantity<input name="quantity" type="number" min="1" max="2147483647" required /></label>
-        <button disabled={busy}>{busy ? 'Recording…' : 'Record movement'}</button>
-      </form> : <p className="muted">Add a <a href="#products">product</a> and a <a href="#warehouses">warehouse</a> first.</p>}
-      <Feedback error={formError} />{message && <p className="success" role="status">{message}</p>}
-    </section>
-    <section className="panel"><h2>Movement history</h2><MovementTable rows={movements} /></section></>}
+        <label>Quantity<input name="quantity" type="number" min="1" max="2147483647" placeholder="Units" required /></label>
+        <button disabled={busy}><Icon name="plus" size={16} />{busy ? 'Recording…' : 'Record movement'}</button>
+      </form> : <EmptyState icon="movement" title="Set up your inventory first">Add a <a href="#products">product</a> and a <a href="#warehouses">warehouse</a> before recording a movement.</EmptyState>}
+      <Feedback error={formError} />{message && <p className="feedback success" role="status"><Icon name="check" />{message}</p>}
+    </Panel>
+    <Panel title="Movement history" description="Up to 100 of the latest stock movements." className="table-panel"><MovementTable rows={movements} /></Panel></>}
   </>;
 }
 
@@ -192,15 +233,19 @@ function App() {
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
-  return <><div className="topbar"><div className="shell"><a href="#dashboard" className="brand">Smart Inventory</a><nav aria-label="Main navigation">
-    {Object.entries(pages).map(([key, title]) => <a key={key} href={`#${key}`} aria-current={page === key ? 'page' : undefined}>{title}</a>)}
-  </nav></div></div>
-  <main className="shell">
+  return <div className="layout"><aside className="sidebar">
+    <a href="#dashboard" className="brand"><span className="brand-mark"><Icon name="box" size={23} /></span><span>Smart Inventory<small>Inventory management</small></span></a>
+    <nav aria-label="Main navigation">
+      <span className="nav-label">Workspace</span>
+      {Object.entries(pages).map(([key, title]) => <a key={key} href={`#${key}`} aria-current={page === key ? 'page' : undefined}><Icon name={pageIcons[key]} />{title}</a>)}
+    </nav>
+  </aside>
+  <main className="content">
     {page === 'dashboard' && <Dashboard />}
     {page === 'products' && <Catalog key="products" path="products" title="Products" singular="product" hasSku />}
     {page === 'warehouses' && <Catalog key="warehouses" path="warehouses" title="Warehouses" singular="warehouse" />}
     {page === 'movements' && <Movements />}
-  </main></>;
+  </main></div>;
 }
 
 createRoot(document.getElementById('root')).render(<App />);

@@ -1,6 +1,6 @@
 # Smart Inventory
 
-A React dashboard and FastAPI API for tracking stock by product and warehouse. Record stock in or out, review movement history, and see automatic low-stock warnings.
+A React dashboard and FastAPI API for tracking stock by product and warehouse. Record stock in or out, review movement history, and see automatic low-stock warnings. The dashboard includes a stock-versus-limit chart built from current inventory data.
 
 ## Run locally
 
