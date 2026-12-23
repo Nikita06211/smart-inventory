@@ -2,15 +2,21 @@
 
 A React dashboard and FastAPI API for tracking stock by product and warehouse. Record stock in or out, review movement history, and see automatic low-stock warnings. The dashboard includes a stock-versus-limit chart built from current inventory data.
 
-## Run locally
+## Run with Docker
 
-Requirements: Python 3.12, Node.js 22.12+ and npm, and PostgreSQL (Docker Compose or an existing instance).
+Start Docker Desktop (or Docker Engine with Compose) and run this from the project root:
 
-1. Start PostgreSQL from the project root:
-   ```sh
-   docker compose up -d --wait db
-   ```
-   If you already have PostgreSQL, create an empty database instead and set `DATABASE_URL` in the backend terminal to your connection URL, e.g. `postgresql://USER:PASSWORD@127.0.0.1:5432/inventory`. Use `export DATABASE_URL='...'` in Bash or `$env:DATABASE_URL = '...'` in PowerShell. The Docker defaults are for local development only.
+```sh
+docker compose up --build
+```
+
+Open <http://127.0.0.1:8088>. Compose starts PostgreSQL, applies the initial schema, and serves the React dashboard. If port 8088 is unavailable, set `INVENTORY_PORT` to another free port before starting (`$env:INVENTORY_PORT = '8090'` in PowerShell). Run `docker compose down` to stop the app; data is kept in a Docker volume. The Docker defaults are for local development only.
+
+## Run without Docker
+
+Requirements: Python 3.12, Node.js 22.12+ and npm, and a running PostgreSQL instance.
+
+1. Create an empty PostgreSQL database and set `DATABASE_URL` in the backend terminal to its connection URL, e.g. `postgresql://USER:PASSWORD@127.0.0.1:5432/inventory`. Use `export DATABASE_URL='...'` in Bash or `$env:DATABASE_URL = '...'` in PowerShell.
 2. Run the backend:
    ```sh
    cd backend
