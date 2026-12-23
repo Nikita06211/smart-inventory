@@ -50,6 +50,8 @@ Products and warehouses each have a one-to-many relationship with inventory. An 
 
 ## Architecture and trade-offs
 
+**Backend layout:** `backend/main.py` creates the app and registers the routers in `backend/routes/`. The routers handle HTTP requests and errors, `backend/schemas.py` validates inputs, and `backend/catalog_store.py` and `backend/inventory.py` handle database operations.
+
 **Alerts:** `backend/alerts.py` derives alerts from committed stock in the dashboard snapshot. A row is flagged when quantity is at or below its reorder level (default 10). The movement writer in `backend/inventory.py` never calls the alert rule. Alerts need no second database write, so there is no risk of a stored alert falling out of sync with its balance. A future worker could consume committed movement events for notifications or fast-depletion detection.
 
 **Real-time across users:** The dashboard polls every five seconds after the previous fetch completes. This works with multiple API instances and needs no persistent connections, but users see changes on the next poll and unchanged data still costs a request. For instant updates, a WebSocket could send a small inventory-changed event after the write commits, then clients could re-fetch the snapshot. Multiple API instances would need a shared message channel; clients should re-fetch after reconnecting to recover missed events.

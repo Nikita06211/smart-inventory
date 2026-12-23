@@ -35,7 +35,7 @@ class InventoryTests(unittest.TestCase):
         with connect_for_test() as conn:
             conn.execute(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
 
-        patcher = patch("main.connect", new=connect_for_test)
+        patcher = patch("db.connect", new=connect_for_test)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.client = TestClient(app)
@@ -60,6 +60,18 @@ class InventoryTests(unittest.TestCase):
                 "quantity": quantity,
             },
         )
+
+    def test_catalog_updates_and_errors(self):
+        product = {"name": "USB-C Cable", "sku": "USB-C"}
+        warehouse = {"name": "North Depot"}
+        self.assertEqual(self.client.put(f"/api/products/{self.product}", json=product).status_code, 200)
+        self.assertEqual(self.client.put(f"/api/warehouses/{self.warehouse}", json=warehouse).status_code, 200)
+        self.assertEqual(self.client.get("/api/products").json(), [{"id": self.product, **product}])
+        self.assertEqual(self.client.get("/api/warehouses").json(), [{"id": self.warehouse, **warehouse}])
+        self.assertEqual(self.client.post("/api/products", json=product).status_code, 409)
+        self.assertEqual(self.client.post("/api/warehouses", json=warehouse).status_code, 409)
+        self.assertEqual(self.client.put("/api/products/999", json=product).status_code, 404)
+        self.assertEqual(self.client.put("/api/warehouses/0", json=warehouse).status_code, 422)
 
     def test_low_stock_and_multiple_warehouses(self):
         south = self.create_warehouse("South")
